@@ -12,7 +12,11 @@ Quote passages from a Hermes Desktop conversation, add a short comment to each, 
 2. **Quote** turns the selection into a chip in the composer's top slot: the quoted text and your comment on one line, with edit (pencil) and remove (x). Hover a chip to highlight the passage in the chat; click it to scroll to the passage.
 3. Press Enter as usual. The quotes are put in front of your message, then your text.
 
-Chips are kept per chat, so you can collect passages across a long conversation and come back to them. With nothing typed, Enter in the composer (or the "Send quotes" icon in the composer's action row) sends the quotes on their own. The command palette (Cmd+K) has "Quote selection" for a keyboard-only flow.
+Chips are kept per chat, so you can collect passages across a long conversation and come back to them. With nothing typed, the host's own Send button and Enter send the quotes on their own (see [How quotes-only send works](#how-quotes-only-send-works)). The command palette (Cmd+K) has "Quote selection" for a keyboard-only flow.
+
+### How quotes-only send works
+
+Hermes enables Send and Enter only for a draft with text or attachments, and runs composer middleware only for those. So while quotes wait and the draft is empty, the plugin keeps one invisible character (U+2060 word joiner) in the draft. Send and Enter then work natively, and the composer middleware removes the character and puts the quotes in front. The character disappears when the quotes are sent or removed, or while the agent is busy. If it is deleted by hand, Enter in the empty composer still sends the quotes (the plugin takes that Enter over), so nothing is lost.
 
 ### What is sent
 
@@ -58,8 +62,8 @@ Requires Hermes `>=0.23.2`.
 
 Disclosure for reviewers and users:
 
-- **Reads:** the text selection inside chat messages (`window.getSelection()` and its rectangle); the documented `data-chat-surface` / `data-composer-target` attributes, read only, to know which chat or split-view tile a selection belongs to. Selections inside text fields are ignored.
-- **Writes:** nothing into your draft while you work. At send time a composer middleware (and, for quotes-only or busy-agent sends, `host.composer.submit`) puts the quotes in front of your message. It adds one element of its own (the pill) to `document.body` and removes it on unload, and it draws highlights with the CSS Custom Highlight API under its own names (`hermes-quote-chips`, `hermes-quote-chips-kept`).
+- **Reads:** the text selection inside chat messages (`window.getSelection()` and its rectangle); the documented `data-chat-surface` / `data-composer-target` attributes (and `data-floating-composer-target` while the composer is popped out), read only, to know which chat or split-view tile a selection belongs to. Selections inside text fields are ignored.
+- **Writes:** while quotes wait and your draft is empty, one invisible word joiner in the draft (`host.composer.setDraft`), so the host's Send works; it is removed on send. At send time a composer middleware (and, for busy-agent sends, `host.composer.submit`) puts the quotes in front of your message. It adds one element of its own (the pill) to `document.body` and removes it on unload, and it draws highlights with the CSS Custom Highlight API under its own names (`hermes-quote-chips`, `hermes-quote-chips-kept`).
 - **Stores:** your quotes and comments in the plugin's own storage (`ctx.storage`, which is the app's local storage under `hermes.plugin.hermes-quote-chips.*`), per chat, for up to 7 days (24 hours for an unsaved new draft), then pruned. Nothing leaves your machine.
 - **Clipboard:** not touched. The one exception is your own Cmd+C inside the pill's comment field while nothing is selected there: it copies the quoted text.
 - **Network, model calls, shell, credentials, telemetry:** none.
@@ -79,8 +83,8 @@ Disclosure for reviewers and users:
 
 - Chips of a brand-new, not yet saved draft live under a temporary scope. They are kept for 24 hours but are not moved to the chat once it gets an id.
 - A send made while the agent is busy goes through `host.composer.submit`, which cannot carry draft attachments. Attachments stay in the composer.
-- In split view, the "Send quotes" icon follows the focused chat.
-- The host does not run composer middleware for an empty draft, so quotes-only sends use the plugin's own path (Enter or the icon), not the middleware.
+- The invisible character takes one extra Backspace / arrow key press to pass; it is put back at once if you delete it.
+- Putting it into the draft moves the caret to the composer, so it is only done on your own actions (adding or removing a chip, focusing or typing in the composer), never in the background.
 
 ## Migration from earlier ids
 
@@ -112,8 +116,8 @@ Layout: `plugin.yaml` (manifest) at the package root and the plugin in `desktop/
 
 Design notes:
 
-- The chips are the single source of truth. Nothing is written into the draft, so there is no find-and-replace of quote blocks and no desync when you edit the input.
-- SDK surfaces only: `COMPOSER_AREAS.top` (chips), `COMPOSER_AREAS.actions` (Send quotes icon), `COMPOSER_AREAS.middleware` (compose on send), `PALETTE_AREA`, `host.composer.focus` / `submit`, `ctx.onEvent`, `ctx.storage`, `ctx.i18n`, tracked listeners and timers, theme tokens for colors. App markup is never modified; the only app markup read is the documented `data-chat-surface` / `data-composer-target` pair.
+- The chips are the single source of truth. The draft only ever holds the invisible marker (no quote text), so there is no find-and-replace of quote blocks and no desync when you edit the input.
+- SDK surfaces only: `COMPOSER_AREAS.top` (chips), `COMPOSER_AREAS.middleware` (compose on send), `PALETTE_AREA`, `host.composer.focus` / `submit`, `ctx.onEvent`, `ctx.storage`, `ctx.i18n`, tracked listeners and timers, theme tokens for colors. App markup is never modified; the only app markup read is the documented `data-chat-surface` / `data-composer-target` pair.
 
 ## Credits and license
 

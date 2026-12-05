@@ -82,7 +82,7 @@ describe('register', () => {
     assert.equal(plugin.id, 'hermes-quote-chips')
     const areas = ctx.registered.map(c => c.area)
 
-    assert.deepEqual(areas.sort(), ['composer.actions', 'composer.middleware', 'composer.top', 'palette'])
+    assert.deepEqual(areas.sort(), ['composer.middleware', 'composer.top', 'palette'])
     assert.equal(typeof ctx.events['message.start'][0], 'function')
     assert.ok(ctx.disposers.length >= 2, 'style/pill/highlight cleanup registered')
   })
@@ -424,10 +424,7 @@ describe('quotes-only send', () => {
     assert.equal(await _test.sendQuotes('rt1', 'empty-scope'), false)
   })
 
-  test('every locale has the send label', () => {
-    for (const [loc, table] of Object.entries(_test.STRINGS)) {
-      assert.ok(table.send, loc)
-    }
+  test('there are 17 locales', () => {
     assert.equal(Object.keys(_test.STRINGS).length, 17)
   })
 })
@@ -505,44 +502,19 @@ describe('Enter sends quotes only from an empty composer', () => {
     assert.equal(calls.submit.length, 0)
   })
 
-  test('action-row send button: only with quotes and an empty draft, in the right composer', async () => {
-    const shown = () => {
-      const tree = _test.SendButton()
-
-      return Array.isArray(tree.props.children)
-    }
-
-    forced.target = null
-    _test.setList('s1', [quote('a')])
-    assert.equal(shown(), false, 'anchor only until the slot finds its [data-composer-target]')
-
-    forced.target = 'main'
-    assert.equal(shown(), true)
-
-    const btn = _test.SendButton().props.children[1].props.children
-    assert.equal(btn.props.className, 'qa-send')
-
-    host.composer.draft = 'typing'
+  test('a draft holding only our mark counts as empty; the host sends it natively', async () => {
+    host.composer.draft = _test.MARK
     await _test.refreshDraftState('rt1', 's1')
-    assert.equal(shown(), false, 'hidden while typing')
-    host.composer.draft = ''
-    await _test.refreshDraftState('rt1', 's1')
-    assert.equal(shown(), true)
-
-    forced.target = 'tile:s2'
-    assert.equal(shown(), false, 'a tile without quotes shows nothing')
-    _test.setList('s2', [quote('b')])
-    assert.equal(shown(), true)
-    forced.target = null
+    assert.equal(_test.isDraftEmpty('s1'), true)
+    await press()
+    assert.equal(calls.submit.length, 0, 'Enter is left to the host while the mark is in the draft')
   })
 
-  test('send click submits for the composer of its target', async () => {
-    forced.target = 'tile:s2'
-    _test.setList('s2', [quote('b')])
-    _test.SendButton().props.children[1].props.children.props.onClick()
-    await new Promise(r => setTimeout(r, 5))
-    forced.target = null
-    assert.equal(calls.submit.at(-1).sid, 's2')
+  test('a popped-out composer is found through data-floating-composer-target', () => {
+    const floating = { getAttribute: n => (n === 'data-floating-composer-target' ? 'tile:s7' : null) }
+    const el = { nodeType: 1, isContentEditable: true, closest: sel => (sel === '[data-floating-composer-target]' ? floating : null) }
+
+    assert.deepEqual(_test.composerOf(el), { scope: 's7', sid: 's7' })
   })
 
   test('composerForTarget: tile id, else the focused chat', () => {
@@ -556,6 +528,87 @@ describe('Enter sends quotes only from an empty composer', () => {
     for (const t of ['keydown', 'input', 'keyup', 'paste', 'cut', 'drop', 'focusin']) {
       assert.ok(types.includes(t), t)
     }
+  })
+})
+
+describe('mark keeps native Send and Enter working with an empty draft', () => {
+  const { MARK } = _test
+
+  beforeEach(() => {
+    calls.submit = []
+    host.composer.draft = ''
+    state.busy.set(false)
+    _test.setList('s1', [quote('a', 'c')])
+  })
+
+  test('paint puts the mark into an empty draft while quotes wait', async () => {
+    await _test.refreshDraftState('rt1', 's1', true)
+    assert.equal(host.composer.draft, MARK)
+    await _test.refreshDraftState('rt1', 's1', true)
+    assert.equal(host.composer.draft, MARK, 'idempotent')
+  })
+
+  test('without paint the draft is only read', async () => {
+    await _test.refreshDraftState('rt1', 's1')
+    assert.equal(host.composer.draft, '')
+  })
+
+  test('typed text, a busy agent, no quotes: no mark; a leftover mark is removed', async () => {
+    host.composer.draft = 'typing'
+    await _test.refreshDraftState('rt1', 's1', true)
+    assert.equal(host.composer.draft, 'typing')
+
+    host.composer.draft = ''
+    state.busy.set(true)
+    await _test.refreshDraftState('rt1', 's1', true)
+    assert.equal(host.composer.draft, '')
+    state.busy.set(false)
+
+    host.composer.draft = MARK
+    state.busy.set(true)
+    await _test.refreshDraftState('rt1', 's1', true)
+    assert.equal(host.composer.draft, '', 'busy: mark removed')
+    state.busy.set(false)
+
+    host.composer.draft = MARK
+    _test.setList('s1', [])
+    await _test.refreshDraftState('rt1', 's1', true)
+    assert.equal(host.composer.draft, '', 'no quotes: mark removed')
+  })
+
+  test('middleware: mark only -> the quotes are the message, mark removed', () => {
+    const out = _test.middleware({ text: MARK })
+
+    assert.equal(out.text, '│ text a\nc')
+    ctx.events['message.start'][0]({ session_id: 'rt1' })
+    assert.equal(_test.getList('s1').length, 0)
+  })
+
+  test('middleware: typed text after the mark keeps the text, drops the mark, prepends quotes', () => {
+    assert.equal(_test.middleware({ text: `${MARK}hello` }).text, '│ text a\nc\n\nhello')
+  })
+
+  test('middleware: mark + attachment keeps the attachment', () => {
+    const out = _test.middleware({ text: MARK, attachments: [{ id: 'x' }] })
+
+    assert.deepEqual(out.attachments, [{ id: 'x' }])
+    assert.equal(out.text, '│ text a\nc')
+  })
+
+  test('middleware: leftover mark without quotes cancels the send', () => {
+    _test.setList('s1', [])
+    assert.equal(_test.middleware({ text: MARK }), null)
+    assert.equal(_test.middleware({ text: `${MARK}hi` }).text, 'hi')
+  })
+
+  test('middleware: a slash command with a mark is passed on without it', () => {
+    assert.equal(_test.middleware({ text: `${MARK}/help` }).text, '/help')
+  })
+
+  test('quotes-only send over a marked draft clears the mark and submits the composed text', async () => {
+    host.composer.draft = MARK
+    assert.equal(await _test.sendQuotes('rt1', 's1'), true)
+    assert.equal(calls.submit.at(-1).text, '│ text a\nc')
   })
 })
 

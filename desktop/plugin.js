@@ -4,15 +4,17 @@
  * Select text in a message: a small pill offers a comment and "Quote". A quote
  * becomes a chip in the composer's top slot (hover = highlight in the chat,
  * click = scroll to it, pencil = edit the comment, x = remove). The chips are the
- * single source of truth: nothing is written into the draft. When you send, a
- * composer middleware prepends the quotes (and their comments) to your message.
+ * single source of truth. When you send, a composer middleware prepends the quotes (and their
+ * comments) to your message. The host enables Send / Enter only for a draft with text or
+ * attachments, so while quotes wait and the draft is empty the plugin keeps one invisible word
+ * joiner (MARK) in it: native Send and Enter then work, and the middleware removes the mark.
  *
  * Surfaces used (SDK only; app-owned elements are never modified):
- *   COMPOSER_AREAS.top / .actions / .middleware, PALETTE_AREA, host.composer.focus,
+ *   COMPOSER_AREAS.top / .middleware, PALETTE_AREA, host.composer.focus,
  *   host.state.focused*SessionId / busy, ctx.onEvent, ctx.storage, ctx.i18n,
  *   ctx.addEventListener / ctx.setTimeout / ctx.onDispose, CSS Custom Highlight API.
  * The only app markup that is read (never written) are the documented hooks
- * [data-chat-surface] and its [data-composer-target] attribute, to scope a selection
+ * [data-chat-surface] and its [data-composer-target] attribute (or [data-floating-composer-target] while the composer is popped out), to scope a selection
  * to its own chat / tile.
  *
  * Earlier builds used the ids "quote-ask" and "quote-chips"; on first load the stored chips of
@@ -30,13 +32,15 @@ import {
   usePluginI18n
 } from '@hermes/plugin-sdk'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Fragment, jsx, jsxs } from 'react/jsx-runtime'
+import { jsx, jsxs } from 'react/jsx-runtime'
 
 const ID = 'hermes-quote-chips'
 const ATTR = 'data-hermes-quote-chips'
 const HL = 'hermes-quote-chips'
 const HL_KEPT = 'hermes-quote-chips-kept'
 const NEW_SCOPE = 'new'
+/** U+2060 WORD JOINER: invisible, and not whitespace for String.trim(), so the host counts it as text. */
+const MARK = '\u2060'
 /** A quote longer than this is cut (with an ellipsis) when it is stored. */
 const MAX_CHARS = 4000
 const CHIP_CHARS = 150
@@ -77,8 +81,7 @@ const STRINGS = {
     remove: 'Remove quote',
     save: 'Save',
     palette: 'Quote selection',
-    comment: 'Comment',
-    send: 'Send quotes'
+    comment: 'Comment'
   },
   ru: {
     placeholder: 'Комментарий… (Enter — цитировать)',
@@ -92,8 +95,7 @@ const STRINGS = {
     remove: 'Убрать цитату',
     save: 'Сохранить',
     palette: 'Процитировать выделенное',
-    comment: 'Комментарий',
-    send: 'Отправить цитаты'
+    comment: 'Комментарий'
   },
   zh: {
     placeholder: '评论… (Enter 引用)',
@@ -107,8 +109,7 @@ const STRINGS = {
     remove: '移除引用',
     save: '保存',
     palette: '引用所选内容',
-    comment: '评论',
-    send: '发送引用'
+    comment: '评论'
   },
   'zh-hant': {
     placeholder: '評論… (Enter 引用)',
@@ -122,8 +123,7 @@ const STRINGS = {
     remove: '移除引用',
     save: '儲存',
     palette: '引用所選內容',
-    comment: '評論',
-    send: '傳送引用'
+    comment: '評論'
   },
   ja: {
     placeholder: 'コメント… (Enterで引用)',
@@ -137,8 +137,7 @@ const STRINGS = {
     remove: '引用を削除',
     save: '保存',
     palette: '選択部分を引用',
-    comment: 'コメント',
-    send: '引用を送信'
+    comment: 'コメント'
   },
   ar: {
     placeholder: 'تعليق… (Enter للاقتباس)',
@@ -152,8 +151,7 @@ const STRINGS = {
     remove: 'إزالة الاقتباس',
     save: 'حفظ',
     palette: 'اقتباس التحديد',
-    comment: 'تعليق',
-    send: 'إرسال الاقتباسات'
+    comment: 'تعليق'
   },
   fr: {
     placeholder: 'Commentaire… (Entrée pour citer)',
@@ -167,8 +165,7 @@ const STRINGS = {
     remove: 'Supprimer la citation',
     save: 'Enregistrer',
     palette: 'Citer la sélection',
-    comment: 'Commentaire',
-    send: 'Envoyer les citations'
+    comment: 'Commentaire'
   },
   de: {
     placeholder: 'Kommentar… (Enter zum Zitieren)',
@@ -182,8 +179,7 @@ const STRINGS = {
     remove: 'Zitat entfernen',
     save: 'Speichern',
     palette: 'Auswahl zitieren',
-    comment: 'Kommentar',
-    send: 'Zitate senden'
+    comment: 'Kommentar'
   },
   es: {
     placeholder: 'Comentario… (Intro para citar)',
@@ -197,8 +193,7 @@ const STRINGS = {
     remove: 'Quitar cita',
     save: 'Guardar',
     palette: 'Citar selección',
-    comment: 'Comentario',
-    send: 'Enviar citas'
+    comment: 'Comentario'
   },
   af: {
     placeholder: 'Kommentaar… (Enter om aan te haal)',
@@ -212,8 +207,7 @@ const STRINGS = {
     remove: 'Verwyder aanhaling',
     save: 'Stoor',
     palette: 'Haal seleksie aan',
-    comment: 'Kommentaar',
-    send: 'Stuur aanhalings'
+    comment: 'Kommentaar'
   },
   ga: {
     placeholder: 'Trácht… (Enter chun athlua)',
@@ -227,8 +221,7 @@ const STRINGS = {
     remove: 'Bain an athluaite',
     save: 'Sábháil',
     palette: 'Athlua an roghnú',
-    comment: 'Trácht',
-    send: 'Seol sleachta'
+    comment: 'Trácht'
   },
   hu: {
     placeholder: 'Megjegyzés… (Enter: idézés)',
@@ -242,8 +235,7 @@ const STRINGS = {
     remove: 'Idézet eltávolítása',
     save: 'Mentés',
     palette: 'Kijelölés idézése',
-    comment: 'Megjegyzés',
-    send: 'Idézetek küldése'
+    comment: 'Megjegyzés'
   },
   it: {
     placeholder: 'Commento… (Invio per citare)',
@@ -257,8 +249,7 @@ const STRINGS = {
     remove: 'Rimuovi citazione',
     save: 'Salva',
     palette: 'Cita selezione',
-    comment: 'Commento',
-    send: 'Invia citazioni'
+    comment: 'Commento'
   },
   ko: {
     placeholder: '댓글… (Enter로 인용)',
@@ -272,8 +263,7 @@ const STRINGS = {
     remove: '인용 삭제',
     save: '저장',
     palette: '선택 영역 인용',
-    comment: '댓글',
-    send: '인용 보내기'
+    comment: '댓글'
   },
   pt: {
     placeholder: 'Comentário… (Enter para citar)',
@@ -287,8 +277,7 @@ const STRINGS = {
     remove: 'Remover citação',
     save: 'Salvar',
     palette: 'Citar seleção',
-    comment: 'Comentário',
-    send: 'Enviar citações'
+    comment: 'Comentário'
   },
   tr: {
     placeholder: 'Yorum… (Alıntılamak için Enter)',
@@ -302,8 +291,7 @@ const STRINGS = {
     remove: 'Alıntıyı kaldır',
     save: 'Kaydet',
     palette: 'Seçimi alıntıla',
-    comment: 'Yorum',
-    send: 'Alıntıları gönder'
+    comment: 'Yorum'
   },
   uk: {
     placeholder: 'Коментар… (Enter — цитувати)',
@@ -317,8 +305,7 @@ const STRINGS = {
     remove: 'Прибрати цитату',
     save: 'Зберегти',
     palette: 'Процитувати виділене',
-    comment: 'Коментар',
-    send: 'Надіслати цитати'
+    comment: 'Коментар'
   }
 }
 
@@ -798,8 +785,13 @@ function isDraftEmpty(scope) {
   return draftEmpty.get(scope) !== false
 }
 
-/** Ask the host for the live draft of one composer and publish whether it is empty. No polling. */
-async function refreshDraftState(sid, scope) {
+/**
+ * Ask the host for the live draft of one composer and publish whether it is empty (the mark does not
+ * count as text). No polling. With `paint`, also keep the mark in step: present while quotes wait,
+ * the agent is idle and the draft is empty (so the host's own Send / Enter work), gone otherwise.
+ * Writing a draft puts the caret in that composer, so `paint` is only used for the user's own actions.
+ */
+async function refreshDraftState(sid, scope, paint = false) {
   const token = (draftTokens.get(scope) || 0) + 1
 
   draftTokens.set(scope, token)
@@ -816,14 +808,53 @@ async function refreshDraftState(sid, scope) {
     return
   }
 
-  const empty = !(text && text.trim())
+  const raw = text || ''
+  const clean = stripMark(raw)
+  const empty = !clean.trim()
 
-  draftSlash.set(scope, !!text && /^\s*\//.test(text))
+  draftSlash.set(scope, /^\s*\//.test(clean))
+  draftMarked.set(scope, empty && raw.includes(MARK))
 
   if (draftEmpty.get(scope) !== empty) {
     draftEmpty.set(scope, empty)
     listeners.forEach(listener => listener())
   }
+
+  if (!paint || !empty) {
+    return
+  }
+
+  const now = Date.now()
+  // A send of these quotes is under way (waiting for message.start): do not arm a second one.
+  const inFlight = pendingSends.some(p => p.scope === scope && now - p.at < PENDING_TTL_MS)
+  const want = getList(scope).length > 0 && !host.state.busy.get() && !inFlight
+
+  try {
+    if (want && raw !== MARK) {
+      if (await host.composer.setDraft(sid, MARK)) {
+        draftMarked.set(scope, true)
+      }
+    } else if (!want && raw.includes(MARK)) {
+      if (await host.composer.setDraft(sid, '')) {
+        draftMarked.set(scope, false)
+      }
+    }
+  } catch {
+    // the composer went away; the next event retries
+  }
+}
+
+/** The element that names a composer: its chat surface, or the floating host while the composer is popped out. */
+function surfaceOf(el) {
+  return el.closest('[data-composer-target]') || el.closest('[data-floating-composer-target]')
+}
+
+function targetOf(surface) {
+  return surface.getAttribute('data-composer-target') || surface.getAttribute('data-floating-composer-target') || ''
+}
+
+function stripMark(text) {
+  return String(text || '').split(MARK).join('')
 }
 
 /** The composer an event target belongs to (documented [data-composer-target] hook), or null. */
@@ -834,13 +865,13 @@ function composerOf(target) {
     return null
   }
 
-  const surface = el.closest('[data-composer-target]')
+  const surface = surfaceOf(el)
 
   if (!surface || !(el.isContentEditable || el.tagName === 'TEXTAREA')) {
     return null
   }
 
-  return composerForTarget(surface.getAttribute('data-composer-target') || '')
+  return composerForTarget(targetOf(surface))
 }
 
 /** Scope + runtime session id of the composer a [data-composer-target] value names (tile id, or the focused chat). */
@@ -859,6 +890,12 @@ function onEnterKey(e, delayed) {
   }
 
   const c = composerOf(e.target)
+
+  // Idle + quotes + only our mark in the draft: Send is enabled, the host submits it and our middleware
+  // composes the message. Nothing to do here (a second send would double it).
+  if (c && !host.state.busy.get() && draftMarked.get(c.scope) && getList(c.scope).length) {
+    return
+  }
 
   // Busy agent: the host would steer/queue the typed text WITHOUT running middleware, silently
   // dropping the quotes. Take this Enter over (the listener is on document in the capture phase, so
@@ -1264,14 +1301,20 @@ const draftEmpty = new Map()
 const draftTokens = new Map()
 /** scope -> the draft is a slash command (never taken over). */
 const draftSlash = new Map()
+/** scope -> the draft holds only our mark. */
+const draftMarked = new Map()
 const middlewareAt = new Map()
 
 function middleware(draft) {
-  const text = draft && typeof draft.text === 'string' ? draft.text : ''
+  const raw = draft && typeof draft.text === 'string' ? draft.text : ''
+  const text = stripMark(raw)
+  const marked = text !== raw
+  const out = marked ? { ...draft, text } : draft
+  const blank = !text.trim()
 
-  // Empty text and slash commands are not messages to the agent.
-  if (!text.trim() || /^\s*\//.test(text)) {
-    return draft
+  // Empty text (without our mark) and slash commands are not messages to the agent.
+  if ((blank && !marked) || (!blank && /^\s*\//.test(text))) {
+    return out
   }
 
   const scope = currentScope()
@@ -1280,7 +1323,16 @@ function middleware(draft) {
   middlewareAt.set(scope, Date.now())
 
   if (!quotes.length) {
-    return draft
+    if (blank && !(draft.attachments && draft.attachments.length)) {
+      // Only a leftover mark (the quotes are gone): nothing to send. Drop the mark from the draft.
+      const sid = host.state.focusedSessionId.get() || 'new'
+
+      ctx.setTimeout(() => void host.composer.setDraft(sid, ''), 200)
+
+      return null
+    }
+
+    return out
   }
 
   const now = Date.now()
@@ -1293,7 +1345,7 @@ function middleware(draft) {
 
     ctx.setTimeout(() => releaseQuotes(scope, ids), 0)
 
-    return { ...draft, text: composeMessage(quotes, text) }
+    return { ...out, text: composeMessage(quotes, text) }
   }
 
   pendingSends = pendingSends.filter(p => now - p.at < PENDING_TTL_MS && p.scope !== scope)
@@ -1303,10 +1355,10 @@ function middleware(draft) {
   if (selfSend && selfSend === text) {
     selfSend = null
 
-    return draft
+    return out
   }
 
-  return { ...draft, text: composeMessage(quotes, text) }
+  return { ...out, text: composeMessage(quotes, text) }
 }
 
 /** Drop quotes that were handed to the host (a sent or enqueued message already contains them). */
@@ -1356,8 +1408,9 @@ function onMessageStart(event) {
 }
 
 /**
- * Quotes-only send. The host never runs middleware for an empty draft (use-composer-submit.ts
- * `payloadPresent`) and host.composer.submit refuses empty text, so the quotes themselves are the text.
+ * Quotes-only send for the cases the native path cannot cover (the mark is missing, or the agent is busy).
+ * The host never runs middleware for an empty draft (use-composer-submit.ts `payloadPresent`) and
+ * host.composer.submit refuses empty text, so the quotes themselves are the text.
  * A typed draft is moved into the send (cleared first, restored if the host refuses).
  */
 async function sendQuotes(sid, scope) {
@@ -1369,10 +1422,14 @@ async function sendQuotes(sid, scope) {
 
   sending = true
 
-  try {
-    const draft = ((await host.composer.getDraft(sid)) || '').trim()
+  let ok = false
 
-    if (draft) {
+  try {
+    const raw = (await host.composer.getDraft(sid)) || ''
+    const draft = stripMark(raw).trim()
+
+    // The mark goes too: the composed text is what gets submitted.
+    if (raw) {
       await host.composer.setDraft(sid, '')
     }
 
@@ -1383,7 +1440,7 @@ async function sendQuotes(sid, scope) {
 
     selfSend = draft && !busy ? null : text
 
-    const ok = host.composer.submit(sid, text)
+    ok = host.composer.submit(sid, text)
 
     if (!ok) {
       selfSend = null
@@ -1399,7 +1456,8 @@ async function sendQuotes(sid, scope) {
     return ok
   } finally {
     sending = false
-    void refreshDraftState(sid, scope)
+    // A refused send re-arms the mark; an accepted one leaves the draft to the host until message.start.
+    void refreshDraftState(sid, scope, !ok)
   }
 }
 
@@ -1546,72 +1604,6 @@ function Chip({ quote, n, scope }) {
 }
 
 /** Re-render when the focused chat changes (the primary composer follows focus). */
-function subscribeFocus(listener) {
-  const offs = [host.state.focusedStoredSessionId.listen(listener), host.state.focusedSessionId.listen(listener)]
-
-  return () => offs.forEach(off => off())
-}
-
-function focusKey() {
-  return `${host.state.focusedStoredSessionId.get() || ''}|${host.state.focusedSessionId.get() || ''}`
-}
-
-/**
- * "Send quotes" icon in the composer's action row (COMPOSER_AREAS.actions, right before the host's
- * controls / Send). That slot is not wrapped in the composer-session context (only .top is), so the
- * composer is identified through the documented [data-composer-target] hook above the (hidden) anchor.
- */
-function SendButton() {
-  const tr = usePluginI18n(ID)
-  const [target, setTarget] = useState(null)
-
-  useSyncExternalStore(subscribeFocus, focusKey, () => '')
-
-  const c = target === null ? null : composerForTarget(target)
-  const list = useSyncExternalStore(subscribe, () => (c ? getList(c.scope) : EMPTY), () => EMPTY)
-  const empty = useSyncExternalStore(subscribe, () => (c ? isDraftEmpty(c.scope) : false), () => false)
-
-  useEffect(() => {
-    if (c && list.length) {
-      void refreshDraftState(c.sid, c.scope)
-    }
-  }, [c && c.sid, c && c.scope, list.length])
-
-  const anchor = jsx('span', {
-    hidden: true,
-    [ATTR]: 'anchor',
-    // Unmount (null) is ignored: flipping the state back to null would re-render in a loop.
-    ref: el => {
-      const surface = el && el.closest ? el.closest('[data-composer-target]') : null
-
-      if (surface) {
-        setTarget(surface.getAttribute('data-composer-target') || '')
-      }
-    }
-  }, 'anchor')
-
-  if (!c || !list.length || !empty) {
-    return anchor
-  }
-
-  return jsxs(Fragment, {
-    children: [
-      anchor,
-      jsx(Tip, {
-        label: tr('send'),
-        children: jsx('button', {
-          type: 'button',
-          className: 'qa-send',
-          'aria-label': tr('send'),
-          onMouseDown: e => e.preventDefault(),
-          onClick: () => void sendQuotes(c.sid, c.scope),
-          children: jsx(Codicon, { name: 'send', size: '0.875rem' })
-        })
-      }, 'send')
-    ]
-  })
-}
-
 function Chips() {
   const { sessionId, storedSessionId } = useComposerSession()
   const tray = useRef(null)
@@ -1621,8 +1613,14 @@ function Chips() {
   const list = useSyncExternalStore(subscribe, () => getList(scope), () => EMPTY)
   const sid = sessionId || (scope === NEW_SCOPE ? 'new' : scope)
 
+  const prev = useRef(null)
+
+  // Adding / removing a chip keeps the mark in step (native Send); mounting or switching chats only reads.
   useEffect(() => {
-    void refreshDraftState(sid, scope)
+    const paint = prev.current !== null && prev.current.scope === scope && prev.current.len !== list.length
+
+    prev.current = { scope, len: list.length }
+    void refreshDraftState(sid, scope, paint)
   }, [sid, scope, list.length])
 
   // A newly added chip (the last one) scrolls into view inside the tray.
@@ -1667,11 +1665,6 @@ const CSS_TEXT = `
 .qa-edit-field{flex:1 1 auto;min-width:0;resize:none;border:1px solid var(--ui-stroke-secondary);border-radius:calc(var(--radius-lg) - 2px);
   background:var(--ui-bg-chrome);color:var(--ui-text-primary);font:inherit;padding:2px 6px;outline:none}
 .qa-edit-field:focus{border-color:var(--ui-accent)}
-.qa-send{flex:none;appearance:none;border:0;background:transparent;color:var(--ui-text-tertiary);
-  width:var(--composer-control-size,1.5rem);height:var(--composer-control-size,1.5rem);padding:0;display:inline-flex;
-  align-items:center;justify-content:center;border-radius:var(--radius-md,.375rem);cursor:pointer}
-.qa-send:hover{background:var(--chrome-action-hover);color:var(--ui-text-primary)}
-.qa-send:focus-visible{outline:1px solid var(--ui-accent);outline-offset:1px}
 .qa-tip{max-width:22rem;white-space:pre-wrap;word-break:break-word}
 .qa-tip-comment{margin-top:4px;opacity:.8}
 .qa-pill{position:fixed;left:0;top:0;width:300px;display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:6px;
@@ -1758,6 +1751,7 @@ function register(c) {
   draftEmpty.clear()
   draftTokens.clear()
   draftSlash.clear()
+  draftMarked.clear()
   middlewareAt.clear()
   keptMiss = new Map()
   counter = 0
@@ -2041,8 +2035,6 @@ function register(c) {
 
   // Contributions: all tracked and removed with the plugin.
   ctx.register({ id: 'chips', area: COMPOSER_AREAS.top, order: 50, render: () => jsx(Chips, {}) })
-  // The action row: inline, right before the host's own controls (model / effort / mic / Send).
-  ctx.register({ id: 'send-quotes', area: COMPOSER_AREAS.actions, render: () => jsx(SendButton, {}) })
   ctx.register({ id: 'send', area: COMPOSER_AREAS.middleware, data: { handler: middleware } })
   paletteData.run = () => {
     const snap = readSelection() || (lastSnap && Date.now() - lastSnap.at < 30000 && rangeAlive(lastSnap.range) ? lastSnap : null)
@@ -2065,7 +2057,7 @@ function register(c) {
     const c = composerOf(e.target)
 
     if (c) {
-      void refreshDraftState(c.sid, c.scope)
+      void refreshDraftState(c.sid, c.scope, true)
     }
   }
 
@@ -2109,11 +2101,23 @@ function register(c) {
     prevRuntime = runtime
   }
 
+  // The agent starts a turn while our mark sits in the draft: Send would steer/queue the mark without
+  // running middleware, so take it out (Enter is taken over while busy, see onEnterKey).
+  ctx.onDispose(
+    host.state.busy.listen(busy => {
+      const scope = currentScope()
+
+      if (busy && draftMarked.get(scope)) {
+        void refreshDraftState(host.state.focusedSessionId.get() || 'new', scope, true)
+      }
+    })
+  )
+
   ctx.onDispose(host.state.focusedStoredSessionId.listen(onFocusChange))
   ctx.onDispose(host.state.focusedSessionId.listen(onFocusChange))
 }
 
-export const _test = { releaseQuotes, quoteBlock, onEnterKey, composerForTarget, SendButton, refreshDraftState, isDraftEmpty, composerOf, sendQuotes, STRINGS, migrateScope, migrateLegacyStorage, pruneStored, scopeForSurface, composeMessage, neutralizeRefs, quoteBlock, capQuote, fragmentToText, middleware, onMessageStart, Chips, getList, setList, refind }
+export const _test = { releaseQuotes, quoteBlock, onEnterKey, composerForTarget, stripMark, MARK, refreshDraftState, isDraftEmpty, composerOf, sendQuotes, STRINGS, migrateScope, migrateLegacyStorage, pruneStored, scopeForSurface, composeMessage, neutralizeRefs, quoteBlock, capQuote, fragmentToText, middleware, onMessageStart, Chips, getList, setList, refind }
 
 export default {
   id: ID,
