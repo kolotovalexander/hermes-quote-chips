@@ -1,0 +1,11 @@
+name: hermes-quote-chips
+version: "1.0.0"
+description: "Select text in a Hermes Desktop chat, add an optional comment, and keep it as a chip above the composer; the quotes are prepended to your next message."
+author: "Alexander Kolotov"
+license: MIT
+# TODO(owner): confirm these URLs once the repository is created.
+homepage: https://github.com/kolotovalexander/hermes-quote-chips
+requires_hermes: ">=0.23.2"
+tags: [desktop, composer, quote]
+provides_tools: []
+provides_hooks: []

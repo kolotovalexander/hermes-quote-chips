@@ -1,0 +1,6 @@
+{
+  "name": "hermes-quote-chips",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test" }
+}
