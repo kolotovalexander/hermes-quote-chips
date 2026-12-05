@@ -558,9 +558,11 @@ function neutralizeRefs(text) {
 function composeMessage(quotes, text) {
   const blocks = []
   let budget = MAX_TOTAL_CHARS
+  // Always in the order the user made them (oldest first), whatever order the list arrived in.
+  const ordered = [...quotes].sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0))
 
-  for (let i = 0; i < quotes.length; i++) {
-    const q = quotes[i]
+  for (let i = 0; i < ordered.length; i++) {
+    const q = ordered[i]
     const comment = neutralizeRefs(String(q.comment || '').trim())
     const block = `${quoteBlock(neutralizeRefs(q.text))}${comment ? `\n${comment}` : ''}`
 

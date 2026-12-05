@@ -825,3 +825,11 @@ describe('one-time migration from quote-ask and quote-chips', () => {
     assert.equal(_test.migrateLegacyStorage(null), 0)
   })
 })
+
+describe('quote order', () => {
+  test('quotes are sent in the order they were made, oldest first', () => {
+    const q = (text, createdAt) => ({ id: text, text, comment: '', createdAt })
+    const out = _test.composeMessage([q('three', 3), q('one', 1), q('two', 2)], '')
+    assert.equal(out, '│ one\n\n│ two\n\n│ three')
+  })
+})
