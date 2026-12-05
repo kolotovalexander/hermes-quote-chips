@@ -119,4 +119,3 @@ Design notes:
 
 MIT, see [LICENSE](LICENSE). All code is original.
 
-<!-- TODO(owner): confirm the repository URL https://github.com/kolotovalexander/hermes-quote-chips before publishing -->
